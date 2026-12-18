@@ -257,7 +257,7 @@ void WindowModel::updateFocusedWindow()
     }
 }
 
-const Window *WindowModel::findById(quint64 id) const {
+Window *WindowModel::findById(quint64 id) const {
     int idx = findWindowIndex(id);
     if (idx < 0)
           return nullptr;

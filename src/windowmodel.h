@@ -66,7 +66,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     Window* focusedWindow() const { return m_focusedWindow; }
-    Q_INVOKABLE const Window *findById(quint64 id) const;
+    Q_INVOKABLE Window *findById(quint64 id) const;
 
   public slots:
     void handleEvent(const QJsonObject &event);

@@ -4,6 +4,8 @@
 #include <QLocalSocket>
 #include <QSocketNotifier>
 #include <QJsonDocument>
+#include <QJsonValue>
+#include <optional>
 
 class IPCClient : public QObject
 {
@@ -15,7 +17,9 @@ public:
 
     bool connect();
     bool isConnected() const;
-    bool sendRequest(const QJsonObject &request);
+    // Sends a request and blocks for the reply. Returns the "Ok" payload, or nothing on
+    // failure. Errors are stored in `error` if given, otherwise emitted as errorOccurred.
+    std::optional<QJsonValue> sendRequest(const QJsonValue &request, QString *error = nullptr);
 
 signals:
     void connected();
@@ -28,6 +32,8 @@ private slots:
     void onSocketError();
 
 private:
+    std::nullopt_t fail(const QString &message, QString *error);
+
     QLocalSocket *m_eventSocket = nullptr;
     QLocalSocket *m_requestSocket = nullptr;
     QByteArray m_readBuffer;

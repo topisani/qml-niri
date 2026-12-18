@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QSortFilterProxyModel>
 #include <QJsonObject>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -60,6 +61,7 @@ public:
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
     Workspace* focusedWorkspace() const { return m_focusedWorkspace; }
+    const QList<Workspace*> &workspaces() const { return m_workspaces; }
 
 public slots:
     void handleEvent(const QJsonObject &event);
@@ -79,4 +81,31 @@ private:
 
     QList<Workspace*> m_workspaces;
     Workspace* m_focusedWorkspace = nullptr;
+};
+
+// Filters a WorkspaceModel down to the workspaces of a single output.
+// An empty `output` accepts all workspaces.
+class WorkspaceFilterModel : public QSortFilterProxyModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString output READ output WRITE setOutput NOTIFY outputChanged)
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    explicit WorkspaceFilterModel(QObject *parent = nullptr);
+
+    QString output() const { return m_output; }
+    void setOutput(const QString &output);
+    int count() const { return rowCount(); }
+
+signals:
+    void outputChanged();
+    void countChanged();
+
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
+
+private:
+    QString m_output;
 };

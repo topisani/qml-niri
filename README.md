@@ -16,6 +16,7 @@ The [DankMaterialShell](https://github.com/AvengeMedia/DankMaterialShell) projec
 ## Features
 
 - Real-time window and workspace monitoring and switching
+- Output (monitor) information, configuration and per-output state for multi-monitor setups
 - Tracking of focus, urgency, layout changes, etc.
 - Application icon lookup via XDG desktop entries
 - Event-driven updates for all compositor changes
@@ -206,6 +207,89 @@ For example, for app ID "LibreWolf", the file `~/.local/share/icons/hicolor/scal
 
 The implementation attempts to handle several path and naming variations, but it might not work in all scenarios, so a manual override is preferred over handling all scenarios correctly.
 
+### Working with outputs
+
+Access output (monitor) information via the `outputs` model. niri has no output
+events, so the list is re-fetched automatically on connect, when workspaces change
+(which happens on hotplug), when the config is reloaded and after every output
+action performed through this plugin. Call `niri.refreshOutputs()` to force it.
+
+```qml
+Repeater {
+    model: niri.outputs
+    delegate: Text {
+        required property string name
+        required property int logicalWidth
+        required property int logicalHeight
+        required property real outputScale
+        required property bool isFocused
+        text: name + ": " + logicalWidth + "x" + logicalHeight + " @" + outputScale
+              + (isFocused ? " (focused)" : "")
+    }
+}
+```
+
+Available output properties (also available as model roles, plus an `output` role
+holding the `Output` object itself):
+- `name`: Connector name, e.g. `DP-1`
+- `make`, `modelName`, `serial`: Monitor identification (empty if unknown)
+- `physicalWidth`, `physicalHeight`: Physical size in millimeters (0 if unknown)
+- `modes`: List of `{ width, height, refreshRate, isPreferred }` (refresh rate in mHz)
+- `currentMode`: Index into `modes` (-1 if the output is disabled)
+- `isCustomMode`: Whether the current mode is a custom mode
+- `vrrSupported`, `vrrEnabled`: Variable refresh rate state
+- `isEnabled`: Whether the output is mapped to a logical output (i.e. turned on)
+- `logicalX`, `logicalY`, `logicalWidth`, `logicalHeight`: Logical geometry
+- `outputScale`: Scale factor
+- `outputTransform`: One of `Normal`, `90`, `180`, `270`, `Flipped`, `Flipped90`, `Flipped180`, `Flipped270`
+- `maxBpc`: Maximum bits per channel (0 if unknown)
+- `isVirtual`: Virtual (headless) output created via `createVirtualOutput()`
+- `isFocused`: Whether this is the focused output
+
+`Output` objects are stable for as long as the output is connected and update in
+place. They additionally have these properties (not roles):
+- `activeWorkspace`: The active `Workspace` on this output
+- `activeWindow`: The active `Window` of that workspace (also when focus is on a
+  layer-shell surface or another output)
+
+> [!NOTE]
+> Role names avoid `x`, `y`, `width`, `height`, `scale`, `transform`, `enabled` and
+> `model`, which would clash with delegate properties.
+
+### Multi-monitor setups
+
+Show only the workspaces of one output with `WorkspaceFilterModel`, and the active
+window of an output via `Output.activeWindow`:
+
+```qml
+Variants {
+    model: Quickshell.screens
+    PanelWindow {
+        id: bar
+        required property ShellScreen modelData
+        screen: modelData
+        readonly property Output output: {
+            niri.outputs.count; // re-evaluate when outputs come and go
+            return niri.outputs.findByName(modelData.name);
+        }
+
+        Row {
+            Repeater {
+                model: WorkspaceFilterModel {
+                    sourceModel: niri.workspaces
+                    output: bar.modelData.name
+                }
+                delegate: Text { text: model.index }
+            }
+            Text { text: bar.output?.activeWindow?.title ?? "" }
+        }
+    }
+}
+```
+
+The focused output is available as `niri.focusedOutput` (`Output`) and
+`niri.focusedOutputName`, following the focused workspace.
+
 ### Convenience properties
 
 Access the currently focused window and all of its properties:
@@ -251,6 +335,32 @@ niri.closeWindow(windowId)
 niri.closeWindowOrFocused()         // Close focused window
 ```
 
+Output control. Changes are transient (not written to the config file), like
+`niri msg output`. They return `false` (emitting `errorOccurred` on errors) if the
+request failed or the output isn't connected; in the latter case niri still applies
+the change once that output connects.
+```qml
+niri.focusMonitor("DP-1")
+niri.setOutputEnabled("DP-1", false)
+niri.setOutputMode("DP-1", 2560, 1440, 143.998) // Refresh rate in Hz, 0 lets niri pick
+niri.setOutputModeAuto("DP-1")
+niri.setOutputCustomMode("DP-1", 2560, 1440, 100)
+niri.setOutputScale("DP-1", 1.25)                // 0 for automatic
+niri.setOutputTransform("DP-1", "90")
+niri.setOutputPosition("DP-1", 2560, 0)
+niri.setOutputPositionAuto("DP-1")
+niri.setOutputVrr("DP-1", true, false)           // enabled, onDemand
+niri.setOutputMaxBpc("DP-1", 10)
+niri.loadConfigFile()                            // Reload config, or pass a path
+```
+
+Virtual outputs (needs a niri build with virtual output support, see
+`niri.virtualOutputsSupported`):
+```qml
+const name = niri.createVirtualOutput("HEADLESS-1", 1920, 1080, 60) // all optional
+niri.removeVirtualOutput(name)
+```
+
 
 ## Testing
 
@@ -265,6 +375,9 @@ just test workspaces
 
 # Test window model
 just test windows
+
+# Test output model
+just test outputs
 ```
 
 Pull requests to improve the testing situation, add unit tests, etc., are very welcome!
@@ -277,7 +390,12 @@ Pull requests to improve the testing situation, add unit tests, etc., are very w
 *Properties:*
 - `workspaces`: WorkspaceModel - List of all workspaces
 - `windows`: WindowModel - List of all windows
+- `outputs`: OutputModel - List of all connected outputs, sorted by name
 - `focusedWindow`: Window - Currently focused window (null if none)
+- `focusedOutput`: Output - Currently focused output (null if unknown)
+- `focusedOutputName`: string - Name of the focused output
+- `overviewOpen`: bool - Whether the overview is open
+- `virtualOutputsSupported`: bool - Whether niri supports creating virtual outputs
 
 *Methods:*
 - `connect()`: bool - Connect to niri IPC socket
@@ -288,6 +406,21 @@ Pull requests to improve the testing situation, add unit tests, etc., are very w
 - `focusWindow(id)` - Focus specific window
 - `closeWindow(id)` - Close specific window
 - `closeWindowOrFocused()` - Close focused window
+- `focusMonitor(output)` - Focus an output by name
+- `loadConfigFile(path = "")` - Reload the config file, or load another one
+- `refreshOutputs()` - Re-fetch the output list
+- `setOutputEnabled(output, enabled)`: bool
+- `setOutputMode(output, width, height, refreshRate = 0)`: bool - Refresh rate in Hz
+- `setOutputModeAuto(output)`: bool
+- `setOutputCustomMode(output, width, height, refreshRate)`: bool
+- `setOutputScale(output, scale)`: bool - `scale <= 0` for automatic
+- `setOutputTransform(output, transform)`: bool
+- `setOutputPosition(output, x, y)`: bool
+- `setOutputPositionAuto(output)`: bool
+- `setOutputVrr(output, enabled, onDemand = false)`: bool
+- `setOutputMaxBpc(output, maxBpc)`: bool
+- `createVirtualOutput(name = "", width = 0, height = 0, refreshRate = 0)`: string - Created output name, empty on failure
+- `removeVirtualOutput(name)`: bool
 
 *Signals:*
 - `connected()` - Emitted on successful connection
@@ -295,6 +428,33 @@ Pull requests to improve the testing situation, add unit tests, etc., are very w
 - `errorOccurred(error)` - Emitted on error
 - `rawEventReceived(event)` - Emitted for all IPC events
 - `focusedWindowChanged()` - Emitted when focused window changes or its properties update
+- `focusedOutputChanged()` - Emitted when the focused output changes
+- `overviewOpenChanged()`
+- `virtualOutputsSupportedChanged()`
+
+### OutputModel
+
+- `count`: int
+- `get(row)`: Output
+- `findByName(name)`: Output - null if not connected
+
+### WindowModel
+
+- `count`: int
+- `focusedWindow`: Window
+- `findById(id)`: Window - null if not found
+
+### WorkspaceModel
+
+- `count`: int
+- `focusedWorkspace`: Workspace
+
+### WorkspaceFilterModel
+
+A proxy model over a WorkspaceModel showing the workspaces of one output.
+- `sourceModel`: WorkspaceModel
+- `output`: string - Output name, empty shows all workspaces
+- `count`: int
 
 
 ## Quickshell integration

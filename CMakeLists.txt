@@ -24,6 +24,7 @@ qt_add_qml_module(Niri
         src/icon.h src/icon.cpp
         src/ipcclient.h src/ipcclient.cpp
         src/niri.h src/niri.cpp
+        src/outputmodel.h src/outputmodel.cpp
         src/windowmodel.h src/windowmodel.cpp
         src/workspacemodel.h src/workspacemodel.cpp
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/Niri  # Optional

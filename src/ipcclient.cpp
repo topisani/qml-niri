@@ -75,47 +75,53 @@ bool IPCClient::isConnected() const
            m_requestSocket && m_requestSocket->state() == QLocalSocket::ConnectedState;
 }
 
-bool IPCClient::sendRequest(const QJsonObject &request)
+std::nullopt_t IPCClient::fail(const QString &message, QString *error)
 {
-    if (!m_requestSocket || m_requestSocket->state() != QLocalSocket::ConnectedState) {
-        qWarning(qmlNiri) << "Request socket not connected";
-        return false;
-    }
+    if (error)
+        *error = message;
+    else
+        emit errorOccurred(message);
+    return std::nullopt;
+}
 
-    QJsonDocument doc(request);
-    QByteArray data = doc.toJson(QJsonDocument::Compact) + "\n";
+std::optional<QJsonValue> IPCClient::sendRequest(const QJsonValue &request, QString *error)
+{
+    if (!m_requestSocket || m_requestSocket->state() != QLocalSocket::ConnectedState)
+        return fail("Request socket not connected", error);
+
+    // Unit requests (e.g. "Outputs") are bare JSON strings, which QJsonDocument can't hold.
+    QByteArray data = request.isString()
+        ? '"' + request.toString().toUtf8() + '"'
+        : QJsonDocument(request.toObject()).toJson(QJsonDocument::Compact);
+    data += "\n";
 
     qDebug(qmlNiri) << "Sending request:" << data;
 
-    qint64 written = m_requestSocket->write(data);
-    if (written != data.size()) {
-        emit errorOccurred("Failed to write request");
-        return false;
-    }
+    // Drop any stale reply left over from a previous timed out request.
+    m_requestSocket->readAll();
 
+    if (m_requestSocket->write(data) != data.size())
+        return fail("Failed to write request", error);
     m_requestSocket->flush();
 
-    // Wait for and read the response (blocking, but should be fast)
-    if (m_requestSocket->waitForReadyRead(1000)) {
-        QByteArray response = m_requestSocket->readLine();
-        qDebug(qmlNiri) << "Response:" << response;
-
-        QJsonParseError parseError;
-        QJsonDocument responseDoc = QJsonDocument::fromJson(response, &parseError);
-
-        if (parseError.error != QJsonParseError::NoError) {
-            qWarning(qmlNiri) << "Failed to parse response:" << parseError.errorString();
-            return false;
-        }
-
-        QJsonObject responseObj = responseDoc.object();
-        if (responseObj.contains("Err")) {
-            qWarning(qmlNiri) << "Request error:" << responseObj["Err"].toString();
-            return false;
-        }
+    // Wait for and read the full reply line (blocking, but should be fast)
+    while (!m_requestSocket->canReadLine()) {
+        if (!m_requestSocket->waitForReadyRead(1000))
+            return fail("Timed out waiting for reply to " + QString::fromUtf8(data.trimmed()), error);
     }
 
-    return true;
+    QByteArray response = m_requestSocket->readLine();
+    qDebug(qmlNiri) << "Response:" << response;
+
+    QJsonParseError parseError;
+    QJsonObject responseObj = QJsonDocument::fromJson(response, &parseError).object();
+    if (parseError.error != QJsonParseError::NoError)
+        return fail("Failed to parse reply: " + parseError.errorString(), error);
+
+    if (responseObj.contains("Err"))
+        return fail(responseObj["Err"].toString(), error);
+
+    return responseObj["Ok"];
 }
 
 void IPCClient::onReadyRead()

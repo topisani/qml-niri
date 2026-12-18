@@ -213,3 +213,30 @@ int WorkspaceModel::findWorkspaceIndex(quint64 id) const
     }
     return -1;
 }
+
+WorkspaceFilterModel::WorkspaceFilterModel(QObject *parent)
+    : QSortFilterProxyModel(parent)
+{
+    connect(this, &QAbstractItemModel::rowsInserted, this, &WorkspaceFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &WorkspaceFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &WorkspaceFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::layoutChanged, this, &WorkspaceFilterModel::countChanged);
+}
+
+void WorkspaceFilterModel::setOutput(const QString &output)
+{
+    if (m_output == output)
+        return;
+    beginFilterChange();
+    m_output = output;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    emit outputChanged();
+}
+
+bool WorkspaceFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
+{
+    if (m_output.isEmpty())
+        return true;
+    QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+    return idx.data(WorkspaceModel::OutputRole).toString() == m_output;
+}
